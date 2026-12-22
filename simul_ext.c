@@ -24,11 +24,11 @@ int Copiar(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
            EXT_BYTE_MAPS *ext_bytemaps, EXT_SIMPLE_SUPERBLOCK *ext_superblock,
            EXT_DATOS *memdatos, char *nombreorigen, char *nombredestino,
            FILE *fich);
-void Grabarinodosydirectorio(EXT_ENTRADA_DIR *directorio,
+int Grabarinodosydirectorio(EXT_ENTRADA_DIR *directorio,
                              EXT_BLQ_INODOS *inodos, FILE *fich);
-void GrabarByteMaps(EXT_BYTE_MAPS *ext_bytemaps, FILE *fich);
-void GrabarSuperBloque(EXT_SIMPLE_SUPERBLOCK *ext_superblock, FILE *fich);
-void GrabarDatos(EXT_DATOS *memdatos, FILE *fich);
+int GrabarByteMaps(EXT_BYTE_MAPS *ext_bytemaps, FILE *fich);
+int GrabarSuperBloque(EXT_SIMPLE_SUPERBLOCK *ext_superblock, FILE *fich);
+int GrabarDatos(EXT_DATOS *memdatos, FILE *fich);
 
 static void CopiarToken(char *destino, const char *origen)
 {
@@ -135,66 +135,129 @@ void LeeSuperBloque(EXT_SIMPLE_SUPERBLOCK *psup)
     printf("Primer bloque de datos: %u\n", psup->s_first_data_block);
     printf("Tamano de bloque: %u\n", psup->s_block_size);
 }
-
+ 
 void Printbytemaps(EXT_BYTE_MAPS *ext_bytemaps)
 {
     unsigned int i;
-
-    printf("Bytemap de bloques:\n");
-    for (i = 0; i < MAX_BLOQUES_PARTICION; ++i) {
-        printf("%u ", ext_bytemaps->bmap_bloques[i]);
-    }
-    printf("\n");
-
-    printf("Bytemap de inodos:\n");
-    for (i = 0; i < MAX_INODOS; ++i) {
-        printf("%u ", ext_bytemaps->bmap_inodos[i]);
-    }
+    printf("Bytemap de bloques [0-24]: ");
+    for (i = 0; i < 25; ++i) printf("%u ", ext_bytemaps->bmap_bloques[i]);
+    printf("\nBytemap de inodos: ");
+    for (i = 0; i < MAX_INODOS; ++i) printf("%u ", ext_bytemaps->bmap_inodos[i]);
     printf("\n");
 }
 
+ 
 int BuscaFich(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
               char *nombre)
 {
-    (void)directorio;
+    int i;
     (void)inodos;
-    (void)nombre;
+    if (nombre == NULL || nombre[0] == '\0' || strlen(nombre) >= LEN_NFICH)
+        return -1;
+    for (i = 0; i < MAX_FICHEROS; ++i) {
+        if (directorio[i].dir_inodo != NULL_INODO &&
+            memchr(directorio[i].dir_nfich, '\0', LEN_NFICH) != NULL &&
+            strcmp(directorio[i].dir_nfich, ".") != 0 &&
+            strcmp(directorio[i].dir_nfich, nombre) == 0)
+            return i;
+    }
     return -1;
 }
 
+ 
 void Directorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos)
 {
     unsigned int i;
-
-    (void)inodos;
     for (i = 0; i < MAX_FICHEROS; ++i) {
-        if (directorio[i].dir_inodo != NULL_INODO) {
-            printf("%s\n", directorio[i].dir_nfich);
+        unsigned int j, numero_bloques;
+        unsigned int numero_inodo = directorio[i].dir_inodo;
+        EXT_SIMPLE_INODE *inodo;
+        if (numero_inodo == NULL_INODO || numero_inodo >= MAX_INODOS ||
+            memchr(directorio[i].dir_nfich, '\0', LEN_NFICH) == NULL ||
+            directorio[i].dir_nfich[0] == '\0' ||
+            strcmp(directorio[i].dir_nfich, ".") == 0)
+            continue;
+        inodo = &inodos->blq_inodos[numero_inodo];
+        numero_bloques = (inodo->size_fichero + SIZE_BLOQUE - 1) / SIZE_BLOQUE;
+        if (numero_bloques > MAX_NUMS_BLOQUE_INODO) {
+            printf("ERROR: Inodo no valido para '%s'.\n", directorio[i].dir_nfich);
+            continue;
         }
+        printf("%s  tamano:%u  inodo:%u  bloques:",
+               directorio[i].dir_nfich, inodo->size_fichero, numero_inodo);
+        for (j = 0; j < numero_bloques; ++j) {
+            if (inodo->i_nbloque[j] == NULL_BLOQUE) break;
+            printf(" %u", inodo->i_nbloque[j]);
+        }
+        printf("\n");
     }
 }
 
+ 
 int Renombrar(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
               char *nombreantiguo, char *nombrenuevo)
 {
-    (void)directorio;
-    (void)inodos;
-    (void)nombreantiguo;
-    (void)nombrenuevo;
-    printf("Comando rename pendiente de implementacion.\n");
-    return 1;
+    int posicion = BuscaFich(directorio, inodos, nombreantiguo);
+    if (posicion < 0) {
+        printf("ERROR: El fichero '%s' no existe.\n", nombreantiguo);
+        return 1;
+    }
+    if (nombrenuevo == NULL || nombrenuevo[0] == '\0' ||
+        strlen(nombrenuevo) >= LEN_NFICH) {
+        printf("ERROR: El nombre nuevo no es valido o demasiado largo.\n");
+        return 1;
+    }
+    if (BuscaFich(directorio, inodos, nombrenuevo) >= 0) {
+        printf("ERROR: El fichero '%s' ya existe.\n", nombrenuevo);
+        return 1;
+    }
+    memset(directorio[posicion].dir_nfich, 0, LEN_NFICH);
+    memcpy(directorio[posicion].dir_nfich, nombrenuevo, strlen(nombrenuevo));
+    printf("Fichero renombrado correctamente.\n");
+    return 0;
 }
 
+ 
 int Imprimir(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
              EXT_DATOS *memdatos, char *nombre)
 {
-    (void)directorio;
-    (void)inodos;
-    (void)memdatos;
-    (void)nombre;
-    printf("Comando imprimir pendiente de implementacion.\n");
-    return 1;
+    unsigned int numero_bloques, bytes_restantes, i;
+    int posicion, ultimo_caracter = '\n';
+    EXT_SIMPLE_INODE *inodo;
+    posicion = BuscaFich(directorio, inodos, nombre);
+    if (posicion < 0) {
+        printf("ERROR: El fichero '%s' no existe.\n", nombre);
+        return 1;
+    }
+    inodo = &inodos->blq_inodos[directorio[posicion].dir_inodo];
+    numero_bloques = (inodo->size_fichero + SIZE_BLOQUE - 1) / SIZE_BLOQUE;
+    if (numero_bloques > MAX_NUMS_BLOQUE_INODO) {
+        printf("ERROR: Numero de bloques no valido.\n");
+        return 1;
+    }
+    bytes_restantes = inodo->size_fichero;
+    for (i = 0; i < numero_bloques; ++i) {
+        unsigned int bloque = inodo->i_nbloque[i];
+        unsigned int longitud, indice_datos;
+        if (bloque == NULL_BLOQUE || bloque < PRIM_BLOQUE_DATOS ||
+            bloque >= MAX_BLOQUES_PARTICION) {
+            printf("\nERROR: El inodo contiene un bloque no valido.\n");
+            return 1;
+        }
+        longitud = bytes_restantes < SIZE_BLOQUE ? bytes_restantes : SIZE_BLOQUE;
+        indice_datos = bloque - PRIM_BLOQUE_DATOS;
+        if (fwrite(memdatos[indice_datos].dato, 1, longitud, stdout) != longitud) {
+            printf("\nERROR: No se pudo mostrar el fichero.\n");
+            return 1;
+        }
+        if (longitud > 0)
+            ultimo_caracter = (unsigned char)memdatos[indice_datos].dato[longitud - 1];
+        bytes_restantes -= longitud;
+    }
+    if (ultimo_caracter != '\n') printf("\n");
+    return 0;
 }
+
 
 int Borrar(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
            EXT_BYTE_MAPS *ext_bytemaps, EXT_SIMPLE_SUPERBLOCK *ext_superblock,
@@ -227,46 +290,54 @@ int Copiar(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
     return 1;
 }
 
-void Grabarinodosydirectorio(EXT_ENTRADA_DIR *directorio,
+
+int Grabarinodosydirectorio(EXT_ENTRADA_DIR *directorio,
                              EXT_BLQ_INODOS *inodos, FILE *fich)
 {
     if (fseek(fich, 2 * SIZE_BLOQUE, SEEK_SET) != 0 ||
         fwrite(inodos, 1, sizeof(*inodos), fich) != sizeof(*inodos)) {
         printf("ERROR: No se pudo escribir la lista de inodos.\n");
+        return 1;
     }
     if (fseek(fich, 3 * SIZE_BLOQUE, SEEK_SET) != 0 ||
         fwrite(directorio, 1, sizeof(directorio[0]) * MAX_FICHEROS, fich) !=
             sizeof(directorio[0]) * MAX_FICHEROS) {
         printf("ERROR: No se pudo escribir el directorio.\n");
+        return 1;
     }
+    return 0;
 }
 
-void GrabarByteMaps(EXT_BYTE_MAPS *ext_bytemaps, FILE *fich)
+int GrabarByteMaps(EXT_BYTE_MAPS *ext_bytemaps, FILE *fich)
 {
     if (fseek(fich, SIZE_BLOQUE, SEEK_SET) != 0 ||
-        fwrite(ext_bytemaps, 1, sizeof(*ext_bytemaps), fich) !=
-            sizeof(*ext_bytemaps)) {
+        fwrite(ext_bytemaps, 1, sizeof(*ext_bytemaps), fich) != sizeof(*ext_bytemaps)) {
         printf("ERROR: No se pudo escribir el bytemap.\n");
+        return 1;
     }
+    return 0;
 }
 
-void GrabarSuperBloque(EXT_SIMPLE_SUPERBLOCK *ext_superblock, FILE *fich)
+int GrabarSuperBloque(EXT_SIMPLE_SUPERBLOCK *ext_superblock, FILE *fich)
 {
     if (fseek(fich, 0, SEEK_SET) != 0 ||
-        fwrite(ext_superblock, 1, sizeof(*ext_superblock), fich) !=
-            sizeof(*ext_superblock)) {
+        fwrite(ext_superblock, 1, sizeof(*ext_superblock), fich) != sizeof(*ext_superblock)) {
         printf("ERROR: No se pudo escribir el superbloque.\n");
+        return 1;
     }
+    return 0;
 }
 
-void GrabarDatos(EXT_DATOS *memdatos, FILE *fich)
+int GrabarDatos(EXT_DATOS *memdatos, FILE *fich)
 {
     if (fseek(fich, PRIM_BLOQUE_DATOS * SIZE_BLOQUE, SEEK_SET) != 0 ||
-        fwrite(memdatos, SIZE_BLOQUE, MAX_BLOQUES_DATOS, fich) !=
-            MAX_BLOQUES_DATOS) {
+        fwrite(memdatos, SIZE_BLOQUE, MAX_BLOQUES_DATOS, fich) != MAX_BLOQUES_DATOS) {
         printf("ERROR: No se pudieron escribir los bloques de datos.\n");
+        return 1;
     }
+    return 0;
 }
+
 
 int main(void)
 {
@@ -353,10 +424,21 @@ int main(void)
         }
     }
 
-    Grabarinodosydirectorio(directorio, &ext_blq_inodos, fent);
-    GrabarByteMaps(&ext_bytemaps, fent);
-    GrabarSuperBloque(&ext_superblock, fent);
-    GrabarDatos(memdatos, fent);
-    fclose(fent);
-    return 0;
+    {
+        int error_escritura = 0;
+
+        if (Grabarinodosydirectorio(directorio, &ext_blq_inodos, fent) != 0)
+            error_escritura = 1;
+        if (GrabarByteMaps(&ext_bytemaps, fent) != 0)
+            error_escritura = 1;
+        if (GrabarSuperBloque(&ext_superblock, fent) != 0)
+            error_escritura = 1;
+        if (GrabarDatos(memdatos, fent) != 0)
+            error_escritura = 1;
+        if (fclose(fent) != 0) {
+            printf("ERROR: No se pudo cerrar particion.bin correctamente.\n");
+            error_escritura = 1;
+        }
+        return error_escritura;
+    }
 }
